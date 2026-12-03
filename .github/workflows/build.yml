@@ -1,0 +1,82 @@
+name: Build mod jar
+
+# Builds the NeoForge 1.21.1 jar on every push and publishes a ready-to-use
+# release asset. The project site connects to this repository (owner/repo),
+# reads the newest release through the public GitHub API and offers the jar
+# as a direct download - no Java installation required for players.
+#
+# Public download URLs once this has run:
+#   tagged build : https://github.com/<owner>/<repo>/releases/latest
+#   every build  : https://github.com/<owner>/<repo>/releases/tag/latest-build
+#                  (marked pre-release, updated on every push to main)
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout sources
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle 8.10.2
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      - name: Build the mod
+        run: gradle --no-daemon --stacktrace build
+
+      - name: Collect jar and checksum
+        run: |
+          mkdir -p dist
+          find build/libs -maxdepth 1 -type f -name '*.jar' \
+            ! -name '*-sources.jar' ! -name '*-javadoc.jar' -exec cp -v {} dist/ \;
+          test -n "$(ls -A dist)" || { echo "No jar produced"; exit 1; }
+          cd dist
+          sha256sum *.jar > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Upload artifact (also available for signed-in users)
+        uses: actions/upload-artifact@v4
+        with:
+          name: langtonenderman-jar
+          path: dist/*
+          if-no-files-found: error
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          # Tag pushes make a normal versioned release ("latest"); pushes to
+          # main update a rolling pre-release called "latest-build".
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'latest-build' }}
+          name: ${{ startsWith(github.ref, 'refs/tags/v') && format('Langton Enderman {0}', github.ref_name) || 'Latest build (main)' }}
+          prerelease: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+          make_latest: ${{ startsWith(github.ref, 'refs/tags/v') }}
+          body: |
+            Automatically compiled from `${{ github.sha }}`.
+
+            * Minecraft 1.21.1 / NeoForge 21.1.x
+            * Java 21, Gradle 8.10.2, ModDevGradle
+            * Verify the download against `SHA256SUMS.txt`.
+
+            Install: drop the jar into your `mods/` folder, then run
+            `/langton setspawn` and `/langton start` in game.
+          files: dist/*
