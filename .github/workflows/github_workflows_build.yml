@@ -1,0 +1,70 @@
+# =====================================================================
+#  Langton's Enderman - automatic build on GitHub Actions
+#
+#  Every push to main builds the mod and uploads the jar as a workflow
+#  artifact (Actions tab -> latest run -> Artifacts -> langtonenderman).
+#  Pushing a tag like v1.0.0 additionally publishes a GitHub Release
+#  with the jar attached, e.g.:
+#    https://github.com/<USER>/<REPO>/releases/latest/download/langtonenderman-1.0.0.jar
+# =====================================================================
+name: Build Langton's Enderman
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write   # needed to publish Releases on tags
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out the project
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle 8.10.2
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      - name: Generate the Gradle wrapper if missing
+        run: |
+          if [ ! -f gradlew ]; then
+            gradle wrapper --gradle-version 8.10.2 --distribution-type bin --no-configuration-cache
+          fi
+
+      - name: Build the mod
+        run: ./gradlew build --no-daemon --no-configuration-cache
+
+      - name: Collect the jar
+        run: |
+          mkdir -p dist
+          for j in build/libs/*.jar; do
+            case "$j" in *-sources.jar|*-javadoc.jar) continue ;; esac
+            cp "$j" dist/
+          done
+          ls -lh dist
+
+      - name: Upload jar artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: langtonenderman
+          path: dist/*.jar
+
+      - name: Publish GitHub Release (tags v* only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.jar
+          generate_release_notes: true
